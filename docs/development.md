@@ -58,6 +58,35 @@ Nonsecret settings are deltas in `<data root>/settings.json`; absent values reso
 
 Ordinary Next development can read `.env.local`. Real environment keys take precedence over saved keys. Saved auth is restrictive-permission plaintext, not an encrypted vault. Packaged Electron sets separate data/auth locations under `userData`; it does not use the repo development profile.
 
+### Server data in a Nextcloud-synchronized folder
+
+The hosted server can use a normal local directory maintained by an external
+Nextcloud sync client on the server machine. Point `LH_DATA_DIR` at the local
+learning-data directory (the directory containing `chats/` and `graph/`), not
+at a WebDAV URL. Existing LearnHarness files retain their existing format.
+Keep `LH_AUTH_FILE` outside the synchronized directory:
+
+```sh
+LH_DATA_DIR="/absolute/path/to/Nextcloud/LearnHarness/data" \
+LH_AUTH_FILE="/absolute/path/outside/Nextcloud/auth.json" \
+npm start
+```
+
+Only one LearnHarness server may write a profile at a time. Before allowing
+inbound changes to the local directory, stop the server. Pause the sync client
+while the server runs if it cannot reliably prevent inbound updates. Wait for
+the sync client to finish and resolve any conflicts before restarting; likewise,
+finish syncing before switching the active writer to another machine. Back up
+the profile before resolving conflicts. Live inbound synchronization is not safe:
+the files are not updated as one transaction and external changes can race with
+server writes or remain unseen by an active session. The data folder can contain
+private learning records and trusted plugin code; protect access to its copies.
+
+This uses an external sync client; LearnHarness does not provide in-app WebDAV
+or Android SAF synchronization. The Android WebView connects to the server and
+does not select its data directory. This server setting does not override the
+packaged Electron app's own data path.
+
 Ordinary key inventory reads treat an unreadable or malformed `auth.json` as having no saved keys. Saving or deleting a key refuses such a file without changing it or the live reflected keys; repair the file and retry. Only a missing file can initialize empty. Updates to valid JSON objects preserve unrelated entries, including unknown values and the custom endpoint credential binding.
 
 Provider-specific setup and limitations: [Claude Code](claude-code.md), [custom endpoints](custom-providers.md), [context/cost accounting](compaction-accounting.md).

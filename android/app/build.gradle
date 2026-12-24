@@ -1,0 +1,19 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'ai.learnharness.android'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'ai.learnharness.android'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
