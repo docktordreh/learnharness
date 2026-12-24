@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { NextRequest } from "next/server";
+import { proxy } from "../proxy.ts";
 import {
 	createWebSession,
 	expiredWebSessionCookie,
@@ -51,5 +53,21 @@ describe("single-account web authentication", () => {
 		assert.equal(webAuthRequestRefusal(new Request("https://learnharness.example.test/upload", {
 			headers: { cookie: `other=x; lh_web_session=${token}` },
 		}), env), undefined);
+	});
+
+	it("redirects protected pages with a relative HTTPS-safe login location", async () => {
+		const names = ["LH_WEB_AUTH_USERNAME", "LH_WEB_AUTH_PASSWORD", "LH_WEB_AUTH_SECRET"] as const;
+		const previous = names.map((name) => process.env[name]);
+		try {
+			for (const [name, value] of names.map((name) => [name, env[name]] as const)) process.env[name] = value;
+			const response = proxy(new NextRequest("https://learnharness.example.test/settings"));
+			assert.equal(response?.status, 307);
+			assert.equal(response?.headers.get("location"), "/login?next=%2Fsettings");
+		} finally {
+			for (const [index, name] of names.entries()) {
+				if (previous[index] === undefined) delete process.env[name];
+				else process.env[name] = previous[index];
+			}
+		}
 	});
 });

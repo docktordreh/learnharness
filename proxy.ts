@@ -31,9 +31,14 @@ export function proxy(request: NextRequest) {
 	if (pathname === "/api" || pathname.startsWith("/api/")) {
 		return NextResponse.json({ error: "Sign in required." }, { status: 401, headers: { "Cache-Control": "no-store" } });
 	}
-	const login = new URL("/login", request.url);
-	login.searchParams.set("next", pathname);
-	return NextResponse.redirect(login);
+	const login = new URLSearchParams({ next: pathname });
+	return new NextResponse(null, {
+		status: 307,
+		headers: {
+			Location: `/login?${login.toString()}`,
+			"Cache-Control": "no-store",
+		},
+	});
 }
 
 export const config = {
