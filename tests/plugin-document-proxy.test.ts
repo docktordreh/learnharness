@@ -30,7 +30,7 @@ it("Proxy excludes only the exact document endpoint, optional trailing slash and
 	]) assert.equal(proxyMatches(path), false, path);
 });
 
-it("Proxy retains API roots, siblings, endpoint lookalikes and all other API routes", () => {
+it("Proxy retains page routes, API roots, siblings, endpoint lookalikes and all other API routes", () => {
 	for (const path of [
 		"/api", "/api/", "/api?request=1", "/api/?request=1",
 		"/api/plugins", "/api/plugins/document-one", "/api/plugins/document-one/call",
@@ -39,7 +39,8 @@ it("Proxy retains API roots, siblings, endpoint lookalikes and all other API rou
 		"/api/plugins/document-one/other/documents/markdown", "/api/plugins/documents/markdown",
 		"/api/graph/import", "/api/events", "/api/chat", "/api/settings/models", "/api/chats/scratch/markdown",
 	]) assert.equal(proxyMatches(path), true, path);
-	for (const path of ["/", "/chat/new", "/apix", "/api-other/plugins/document-one/documents/markdown"]) {
+	for (const path of ["/", "/chat/new"]) assert.equal(proxyMatches(path), true, path);
+	for (const path of ["/_next/static/chunk.js", "/favicon.ico"]) {
 		assert.equal(proxyMatches(path), false, path);
 	}
 });
