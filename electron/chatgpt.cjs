@@ -262,23 +262,30 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		return json(TOKEN, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" }, body: new URLSearchParams({ ...fields, resource: RESOURCE }), signal });
 	}
 
-	async function login(accountId) {
+	async function login(accountId, webRedirectUri) {
 		await ready();
 		if (pending) throw fail("pending");
 		if (paused) throw fail("disconnected");
 		const selected = accountId ? state.registrations.find((r) => r.id === accountId) : retryRegistration;
 		if (accountId && !selected) throw fail("identity");
+		if (webRedirectUri !== undefined) {
+			let redirect;
+			try { redirect = new URL(webRedirectUri); } catch { throw fail("identity"); }
+			if (redirect.username || redirect.password || redirect.search || redirect.hash || redirect.pathname !== "/api/subscriptions/callback" ||
+				(redirect.protocol !== "https:" && !(redirect.protocol === "http:" && ["localhost", "127.0.0.1"].includes(redirect.hostname)))) throw fail("identity");
+		}
 		const attemptEpoch = epoch;
 		const verifier = random();
 		const nonce = random();
 		const expectedState = random();
 		const abort = new AbortController();
+		const listener = webRedirectUri ? undefined : http.createServer();
+		let redirectUri = webRedirectUri;
 		let finish;
 		const completion = new Promise((resolve) => { finish = resolve; });
-		const listener = http.createServer();
 		let timer;
 		let consumed = false;
-		const cleanup = () => { clearTimeout(timer); listener.close(); listener.closeAllConnections(); };
+		const cleanup = (closeConnections = true) => { clearTimeout(timer); listener?.close(); if (closeConnections) listener?.closeAllConnections(); };
 		const cancel = (code = "cancelled") => {
 			abort.abort();
 			cleanup();
@@ -291,25 +298,15 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		lastError = null;
 		notify();
 		try {
-			await new Promise((resolve, reject) => {
-				listener.once("error", reject);
-				listener.listen(0, "127.0.0.1", resolve);
-			});
-			const redirectUri = `http://127.0.0.1:${listener.address().port}/auth/callback`;
-			listener.on("request", async (req, res) => {
+			const receiveCallback = async (target, acknowledge) => {
 				let callback;
-				try { callback = new URL(req.url || "/", redirectUri); }
-				catch { res.writeHead(400).end(); return; }
-				res.setHeader("Cache-Control", "no-store");
-				res.setHeader("Content-Security-Policy", "default-src 'none'");
-				res.setHeader("Referrer-Policy", "no-referrer");
-				if (req.method !== "GET" || callback.origin !== new URL(redirectUri).origin || callback.pathname !== "/auth/callback" || req.headers.host !== new URL(redirectUri).host || consumed) { res.writeHead(404).end(); return; }
+				try { callback = new URL(target); } catch { return false; }
+				if (!redirectUri || callback.origin !== new URL(redirectUri).origin || callback.pathname !== new URL(redirectUri).pathname || callback.username || callback.password || callback.hash || consumed) return false;
 				const params = callback.searchParams;
-				// Reject duplicate parameters and unsolicited callbacks without consuming a valid pending attempt.
-				if (["state", "code", "client_id", "error"].some((key) => params.getAll(key).length > 1) || params.get("state") !== expectedState) { res.writeHead(400).end("Sign-in could not be verified."); return; }
+				if (["state", "code", "client_id", "error"].some((key) => params.getAll(key).length > 1) || params.get("state") !== expectedState) return false;
 				consumed = true;
-				res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end("Return to LearnHarness to view the sign-in result. You may close this tab.");
-				cleanup();
+				acknowledge?.();
+				cleanup(false);
 				try {
 					if (params.has("error")) throw fail(params.get("error") === "access_denied" ? "cancelled" : "identity");
 					const clientId = params.get("client_id") || selected?.clientId;
@@ -345,7 +342,27 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 					lastError = planScopes(tokens) ? null : publicError(fail("scope"));
 				} catch (err) { if (!abort.signal.aborted) lastError = publicError(err); }
 				finally { if (pending?.abort === abort) pending = null; finish(); notify(); }
-			});
+				return true;
+			};
+			pending.handleCallback = receiveCallback;
+			if (listener) {
+				await new Promise((resolve, reject) => {
+					listener.once("error", reject);
+					listener.listen(0, "127.0.0.1", resolve);
+				});
+				redirectUri = `http://127.0.0.1:${listener.address().port}/auth/callback`;
+				listener.on("request", async (req, res) => {
+					let callback;
+					try { callback = new URL(req.url || "/", redirectUri); }
+					catch { res.writeHead(400).end(); return; }
+					res.setHeader("Cache-Control", "no-store");
+					res.setHeader("Content-Security-Policy", "default-src 'none'");
+					res.setHeader("Referrer-Policy", "no-referrer");
+					if (req.method !== "GET" || callback.origin !== new URL(redirectUri).origin || callback.pathname !== "/auth/callback" || req.headers.host !== new URL(redirectUri).host) { res.writeHead(404).end(); return; }
+					const accepted = await receiveCallback(callback.toString(), () => res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end("Return to LearnHarness to view the sign-in result. You may close this tab."));
+					if (!accepted) { res.writeHead(400).end("Sign-in could not be verified."); return; }
+				});
+			}
 			timer = setTimeout(() => cancel("timeout"), timeoutMs);
 			const url = new URL(AUTHORIZE);
 			url.search = new URLSearchParams({
@@ -362,6 +379,10 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		} catch (err) { cancel(err.code || "network"); }
 		void completion;
 		return snapshot();
+	}
+	async function handleCallback(target) {
+		const callback = pending?.handleCallback;
+		return callback ? callback(target) : false;
 	}
 	function cancelLogin() { pending?.cancel(); return snapshot(); }
 
@@ -564,7 +585,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	function close() { closed = true; pending?.cancel(); stop(); }
 	function pause() { paused = true; pending?.cancel(); stop(); notify(); }
 	function resume() { paused = false; if (!storageDenied) suspended = false; notify(); }
-	return { status, login, cancelLogin, lease, models, select, consent, disconnect, logout, close, pause, resume, stamp };
+	return { status, login, handleCallback, cancelLogin, lease, models, select, consent, disconnect, logout, close, pause, resume, stamp };
 }
 
 module.exports = { createChatGPT, fileStore, publicError, allowedAuthEndpoint, SCOPES, validateState };

@@ -66,7 +66,7 @@ export function createWebSubscriptionOwner(options: {
 		async control(providerId: string, command: Record<string, unknown>, origin: string) {
 			const targets: string[] = [];
 			const value = await launches.run(targets, () => providerId === "chatgpt"
-				? chatGPTControl(command, chatgpt)
+				? chatGPTControl(command, chatgpt, new URL("/api/subscriptions/callback", origin).toString())
 				: subscriptionControl({ ...command, providerId }, native));
 			let browserAction: string | undefined;
 			const target = targets[0];
@@ -90,6 +90,7 @@ export function createWebSubscriptionOwner(options: {
 			if (action.expires <= Date.now() || !await action.current()) return;
 			return action.target;
 		},
+		handleChatGPTCallback(target: string) { return chatgpt.handleCallback(target); },
 		close() { actions.clear(); chatgpt.close(); native.close(); },
 	};
 }

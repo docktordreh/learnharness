@@ -97,6 +97,31 @@ test("PKCE/state/nonce/host identity and exact ephemeral 127.0.0.1 callback; no 
 	} finally { f.service.close(); }
 });
 
+test("web sign-in completes only through its exact HTTPS callback URI", async () => {
+	const f = fixture();
+	const redirectUri = "https://learnharness.example.test/api/subscriptions/callback";
+	try {
+		await f.service.login(undefined, redirectUri);
+		assert.equal(f.url.searchParams.get("redirect_uri"), redirectUri);
+		const state = f.url.searchParams.get("state");
+		assert(state);
+		const callback = new URL(redirectUri);
+		callback.search = new URLSearchParams({
+			state,
+			code: "scratch-code",
+			client_id: "oaiapp_scratch",
+		}).toString();
+		assert.equal(await f.service.handleCallback(callback.toString().replace("learnharness.example.test", "attacker.example.test")), false);
+		assert.equal(f.requests.length, 0, "a callback from another origin cannot consume or exchange the code");
+		assert.equal(await f.service.handleCallback(callback.toString()), true);
+		await f.changed.promise;
+		const form = f.requests.find((r) => r.url === tokenUrl)?.form;
+		assert(form);
+		assert.equal(form.get("redirect_uri"), redirectUri);
+		assert.equal((await f.service.status()).accounts[0]?.connected, true);
+	} finally { f.service.close(); }
+});
+
 test("returning sign-in reuses issued client/host and fresh PKCE; rejects account/client mismatch without replacing active credentials", async () => {
 	const f = await loggedIn();
 	try {

@@ -1,0 +1,31 @@
+#+TITLE: Web ChatGPT OAuth Callback
+
+* Problem
+
+Browser-hosted LearnHarness currently reuses the desktop ChatGPT OAuth flow.
+That flow binds an ephemeral callback listener to =127.0.0.1=, which points at
+the learner's device when sign-in runs from a remote web browser.
+
+* Contract
+
+- Web ChatGPT sign-in uses the current, validated LearnHarness HTTPS origin and
+  the fixed callback path =/api/subscriptions/callback=.
+- The server accepts a callback only for the currently pending attempt, exact
+  callback origin and path, and matching one-use OAuth state. PKCE and existing
+  token/identity verification remain unchanged.
+- A consumed callback redirects to a clean same-origin settings URL. Callback
+  query values are never returned in application JSON or written to the
+  reverse-proxy access log.
+- Desktop sign-in keeps its ephemeral loopback listener and existing behavior.
+- Invalid, unsolicited, duplicate, stale, or cross-origin callbacks cannot
+  exchange an authorization code.
+
+* Acceptance
+
+- The web sign-in test observes the LearnHarness origin in =redirect_uri=.
+- A valid synthetic callback completes through the web callback handler with
+  the same =redirect_uri= sent to the token endpoint.
+- Wrong-origin and unsolicited callbacks are rejected without exchanging a
+  code; desktop loopback callback tests continue to pass.
+- The production build, typecheck, lint, focused auth tests, strict tf-pve
+  tangle checks, and deployed HTTPS callback behavior pass.

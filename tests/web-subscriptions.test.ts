@@ -16,7 +16,7 @@ await fs.writeFile(process.env.LH_AUTH_FILE, "{}", { mode: 0o600 });
 const require = createRequire(import.meta.url);
 const { SCOPES } = require("../electron/chatgpt.cjs");
 const { createWebSubscriptionOwner, webSubscriptionOwner, webSubscriptionsEnabled } = await import("../src/server/web-subscriptions.ts");
-const { subscriptionControlsResponse, subscriptionBrowserResponse } = await import("../src/server/web-subscription-http.ts");
+const { subscriptionControlsResponse, subscriptionBrowserResponse, subscriptionCallbackResponse } = await import("../src/server/web-subscription-http.ts");
 const chat = await import("../src/agent/chatgpt-bridge.ts");
 const native = await import("../src/agent/subscription-bridge.ts");
 const { piModels } = await import("../src/agent/models.ts");
@@ -24,8 +24,10 @@ const { refreshConnectionCatalog } = await import("../src/server/model-catalog.t
 const model = piModels().getModels("openai").find((entry) => entry.api === "openai-responses")!;
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (input) => {
-	assert.equal(String(input), "https://api.openai.com/v1/models", "unexpected network request forbidden");
-	return Response.json({ models: [{ slug: model.id, display_name: "Fixture ChatGPT", visibility: "list" }] });
+	const url = String(input);
+	if (url === "https://api.openai.com/v1/models") return Response.json({ models: [{ slug: model.id, display_name: "Fixture ChatGPT", visibility: "list" }] });
+	if (url === "https://auth.openai.com/api/accounts/oauth/token") return Response.json({ error: "fixture callback exchange refused" }, { status: 400 });
+	assert.fail(`unexpected network request forbidden: ${url}`);
 };
 const copilot = githubCopilotProvider().getModels()[0]!;
 const credentials = (id: string): OAuthCredential => ({ type: "oauth", access: id === "xai" ? "fixture-xai-access" : "tid=fixture;proxy-ep=proxy.individual.githubcopilot.com;", refresh: "fixture-refresh", expires: Date.now() + 3600000, ...(id === "github-copilot" ? { availableModelIds: [copilot.id] } : {}) });
@@ -88,6 +90,39 @@ test("HTTP controls reject cross-origin, simple-form and private credential oper
 	delete process.env.LH_DESKTOP_SERVER; delete process.env.LH_DESKTOP_API_SECRET;
 });
 
+test("web ChatGPT callback accepts only GETs matching a pending, origin-bound callback", async () => {
+	const origin = "https://learnharness.example.test";
+	const headers = { host: new URL(origin).host, "sec-fetch-site": "cross-site" };
+	const allowed = process.env.LH_ALLOWED_HOSTS;
+	process.env.LH_ALLOWED_HOSTS = "learnharness.example.test";
+	try {
+		const method = await subscriptionCallbackResponse(new Request(`${origin}/api/subscriptions/callback?state=fixture`, { method: "POST", headers }));
+		assert.equal(method.status, 405);
+		const unsolicited = await subscriptionCallbackResponse(new Request(`${origin}/api/subscriptions/callback?state=fixture`, { headers }));
+		assert.equal(unsolicited.status, 400);
+
+		const started = await subscriptionControlsResponse(request({ providerId: "chatgpt", op: "login" }, origin));
+		const reply: unknown = await started.json();
+		assert.equal(started.status, 200);
+		assert(reply && typeof reply === "object" && "browserAction" in reply && typeof reply.browserAction === "string");
+		const browserAction = reply.browserAction;
+		const opened = await subscriptionBrowserResponse(new Request(new URL(browserAction, origin), { headers: { host: new URL(origin).host, "sec-fetch-site": "same-origin" } }));
+		assert.equal(opened.status, 303);
+		const authorize = new URL(opened.headers.get("location") ?? "");
+		const redirectUri = authorize.searchParams.get("redirect_uri");
+		assert(redirectUri);
+		assert.equal(redirectUri, `${origin}/api/subscriptions/callback`);
+		const callback = new URL(redirectUri);
+		callback.search = new URLSearchParams({ state: authorize.searchParams.get("state") ?? "", code: "fixture-code", client_id: "oaiapp_fixture" }).toString();
+		const completed = await subscriptionCallbackResponse(new Request(callback, { headers }));
+		assert.equal(completed.status, 303);
+		assert.equal(completed.headers.get("location"), `${origin}/settings`);
+	} finally {
+		if (allowed === undefined) delete process.env.LH_ALLOWED_HOSTS;
+		else process.env.LH_ALLOWED_HOSTS = allowed;
+	}
+});
+
 function fakeSDK(login: (id: string, interaction: ProviderAuthInteraction) => Promise<OAuthCredential>) {
 	const factory = (id: string) => {
 		const provider = id === "xai" ? xaiProvider() : githubCopilotProvider();
@@ -122,19 +157,21 @@ test("device browser actions preserve complete URLs privately, are origin-bound,
 test("web ChatGPT login supplies only an opaque browser action; cancel/replacement invalidates earlier launch", async () => {
 	const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "lh-web-chat-action-"));
 	const owner = createWebSubscriptionOwner({ directory: scratch, sdk: fakeSDK(async (id) => credentials(id)) });
+	const origin = "https://learnharness.example.test";
 	try {
-		const first = await owner.control("chatgpt", { op: "login" }, "http://localhost:3000");
+		const first = await owner.control("chatgpt", { op: "login" }, origin);
 		assert(first.browserAction); assert(!JSON.stringify(first).includes("auth.openai.com"));
-		await owner.control("chatgpt", { op: "cancel" }, "http://localhost:3000");
-		const second = await owner.control("chatgpt", { op: "login" }, "http://localhost:3000");
+		await owner.control("chatgpt", { op: "cancel" }, origin);
+		const second = await owner.control("chatgpt", { op: "login" }, origin);
 		assert(second.browserAction);
-		const firstId = new URL(first.browserAction, "http://localhost:3000").searchParams.get("id")!;
-		assert.equal(await owner.takeBrowserAction(firstId, "http://localhost:3000"), undefined);
-		const secondId = new URL(second.browserAction, "http://localhost:3000").searchParams.get("id")!;
-		const target = new URL((await owner.takeBrowserAction(secondId, "http://localhost:3000"))!);
+		const firstId = new URL(first.browserAction, origin).searchParams.get("id")!;
+		assert.equal(await owner.takeBrowserAction(firstId, origin), undefined);
+		const secondId = new URL(second.browserAction, origin).searchParams.get("id")!;
+		const target = new URL((await owner.takeBrowserAction(secondId, origin))!);
 		assert.equal(target.origin, "https://auth.openai.com");
 		const callback = new URL(target.searchParams.get("redirect_uri")!);
-		assert.equal(callback.hostname, "127.0.0.1"); assert.equal(callback.pathname, "/auth/callback");
+		assert.equal(callback.origin, origin);
+		assert.equal(callback.pathname, "/api/subscriptions/callback");
 		assert(target.searchParams.has("state")); assert(target.searchParams.has("code_challenge"));
 	} finally { owner.close(); await fs.rm(scratch, { recursive: true, force: true }); }
 });

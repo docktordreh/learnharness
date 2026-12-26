@@ -28,10 +28,10 @@ function trustedSender(event, origin, BrowserWindow) {
 		return !!win && event.senderFrame === event.sender.mainFrame && new URL(event.senderFrame.url).origin === origin;
 	} catch { return false; }
 }
-async function chatGPTControl(command, connection) {
+async function chatGPTControl(command, connection, loginRedirectUri) {
 	try {
 		if (command?.op === "status") return await connection.status();
-		if (command?.op === "login" && (command.id === undefined || typeof command.id === "string")) return await connection.login(command.id);
+		if (command?.op === "login" && (command.id === undefined || typeof command.id === "string")) return await connection.login(command.id, loginRedirectUri);
 		if (command?.op === "cancel") return connection.cancelLogin();
 		if (command?.op === "select" && typeof command.id === "string") return await connection.select(command.id);
 		if (command?.op === "disconnect" && typeof command.id === "string") return await connection.disconnect(command.id);

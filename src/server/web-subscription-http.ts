@@ -1,5 +1,5 @@
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
-import { subscriptionRequestOrigin } from "./desktop-access.ts";
+import { browserHostAllowed, subscriptionRequestOrigin } from "./desktop-access.ts";
 import { webSubscriptionOwner, webSubscriptionsEnabled, webSubscriptionStatus } from "./web-subscriptions.ts";
 
 // Lives in desktop-access.ts so proxy.ts can share it without loading the
@@ -58,4 +58,18 @@ export async function subscriptionBrowserResponse(request: Request): Promise<Res
 	const target = await webSubscriptionOwner().takeBrowserAction(id, origin);
 	if (!target) return error("This sign-in action is no longer available.", 410);
 	return new Response(null, { status: 303, headers: { ...HEADERS, Location: target } });
+}
+
+/** OAuth providers return credentials in the query string. Consume them only
+ * inside the pending ChatGPT attempt, then redirect to a clean same-origin URL. */
+export async function subscriptionCallbackResponse(request: Request): Promise<Response> {
+	if (!webSubscriptionsEnabled()) return error("Unavailable.", 404);
+	if (request.method !== "GET") return error("Unsupported method.", 405);
+	const origin = subscriptionRequestOrigin(request);
+	const requestUrl = new URL(request.url);
+	if (!origin || !browserHostAllowed(request.headers.get("host") ?? requestUrl.host) || requestUrl.search.length > 8192) return error("Sign-in could not be verified.", 400);
+	const callback = new URL("/api/subscriptions/callback", origin);
+	callback.search = requestUrl.search;
+	if (!await webSubscriptionOwner().handleChatGPTCallback(callback.toString())) return error("Sign-in could not be verified.", 400);
+	return new Response(null, { status: 303, headers: { ...HEADERS, Location: new URL("/settings", origin).toString() } });
 }
