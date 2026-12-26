@@ -55,14 +55,14 @@ describe("single-account web authentication", () => {
 		}), env), undefined);
 	});
 
-	it("redirects protected pages with a relative HTTPS-safe login location", async () => {
+	it("redirects protected pages to an absolute HTTPS-safe login location", () => {
 		const names = ["LH_WEB_AUTH_USERNAME", "LH_WEB_AUTH_PASSWORD", "LH_WEB_AUTH_SECRET"] as const;
 		const previous = names.map((name) => process.env[name]);
 		try {
 			for (const [name, value] of names.map((name) => [name, env[name]] as const)) process.env[name] = value;
 			const response = proxy(new NextRequest("https://learnharness.example.test/settings"));
 			assert.equal(response?.status, 307);
-			assert.equal(response?.headers.get("location"), "/login?next=%2Fsettings");
+			assert.equal(response?.headers.get("location"), "https://learnharness.example.test/login?next=%2Fsettings");
 		} finally {
 			for (const [index, name] of names.entries()) {
 				if (previous[index] === undefined) delete process.env[name];
