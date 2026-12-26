@@ -9,7 +9,8 @@ export { subscriptionRequestOrigin };
 const HEADERS = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff" };
 function authorized(request: Request): boolean {
 	const origin = subscriptionRequestOrigin(request);
-	if (!origin || request.headers.get("x-learnharness-subscriptions") !== "1") return false;
+	const host = request.headers.get("host") ?? new URL(request.url).host;
+	if (!origin || !browserHostAllowed(host) || request.headers.get("x-learnharness-subscriptions") !== "1") return false;
 	if (request.headers.get("sec-fetch-site") === "cross-site") return false;
 	const supplied = request.headers.get("origin");
 	return request.method === "GET" ? !supplied || supplied === origin : supplied === origin;

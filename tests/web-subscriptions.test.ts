@@ -69,6 +69,14 @@ test("web background OFF immediately aborts background streams, retains foregrou
 });
 
 test("HTTP controls reject cross-origin, simple-form and private credential operations; desktop never falls back", async () => {
+	const allowedHosts = process.env.LH_ALLOWED_HOSTS;
+	process.env.LH_ALLOWED_HOSTS = "learnharness.example.test";
+	try {
+		assert.equal((await subscriptionControlsResponse(request({ providerId: "chatgpt", op: "cancel" }, "https://attacker.example.test"))).status, 403);
+	} finally {
+		if (allowedHosts === undefined) delete process.env.LH_ALLOWED_HOSTS;
+		else process.env.LH_ALLOWED_HOSTS = allowedHosts;
+	}
 	const forged = request({ providerId: "chatgpt", op: "consent", enabled: true }); forged.headers.set("origin", "https://unrelated.invalid");
 	assert.equal((await subscriptionControlsResponse(forged)).status, 403);
 	const noHeader = request(); noHeader.headers.delete("x-learnharness-subscriptions");
